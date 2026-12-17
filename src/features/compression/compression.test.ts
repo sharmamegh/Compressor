@@ -80,6 +80,24 @@ describe('buildFFmpegArgs', () => {
     expect(args.at(-1)).toBe('output.mp4')
   })
 
+  it('maps only usable audio so iPhone APAC spatial tracks are not encoded', () => {
+    const mp4 = buildFFmpegArgs(makeJob(), 'input.mov', 'output.mp4')
+    const webm = buildFFmpegArgs(
+      makeJob({ format: 'webm', resolution: 'source' }),
+      'input.mov',
+      'output.webm',
+    )
+
+    expect(mp4).toEqual(
+      expect.arrayContaining(['-map', '0:v:0', '-map', '0:a:u?']),
+    )
+    expect(webm).toEqual(
+      expect.arrayContaining(['-map', '0:v:0', '-map', '0:a:u?']),
+    )
+    expect(mp4).not.toContain('0:a?')
+    expect(webm).not.toContain('0:a?')
+  })
+
   it('forces 8-bit 4:2:0 so 4:4:4 and 10-bit sources stay browser-playable', () => {
     const mp4 = buildFFmpegArgs(makeJob(), 'input.mp4', 'output.mp4')
     const webm = buildFFmpegArgs(
