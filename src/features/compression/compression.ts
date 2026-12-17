@@ -159,7 +159,10 @@ export function buildFFmpegArgs(
   const { format, quality, resolution, targetSizeMB } = job.settings
   const values = qualityValues[format][quality]
   const dimensions = dimensionsFor(job.metadata, resolution)
-  const args = ['-i', inputName, '-map', '0:v:0', '-map', '0:a?']
+  // `0:a?` maps every audio stream. iPhone videos (iOS 16+) often include an
+  // APAC spatial track ffmpeg.wasm cannot decode, so mapping all audio fails
+  // the whole job. `0:a:u?` keeps only usable/decodable audio (typically AAC).
+  const args = ['-i', inputName, '-map', '0:v:0', '-map', '0:a:u?']
 
   if (dimensions) {
     args.push('-vf', `scale=${dimensions.width}:${dimensions.height}`)
