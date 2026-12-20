@@ -23,15 +23,15 @@ vi.mock('./lib/ffmpeg/ffmpegClient', () => ({
   },
 }))
 
+const { mockGetVideoMetadata } = vi.hoisted(() => ({
+  mockGetVideoMetadata: vi.fn(),
+}))
+
 vi.mock('./features/compression/compression', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...(actual as object),
-    getVideoMetadata: vi.fn().mockResolvedValue({
-      duration: 12,
-      width: 1280,
-      height: 720,
-    }),
+    getVideoMetadata: mockGetVideoMetadata,
   }
 })
 
@@ -69,6 +69,12 @@ describe('App', () => {
   beforeEach(() => {
     mockCompress.mockReset()
     mockCancel.mockReset()
+    mockGetVideoMetadata.mockReset()
+    mockGetVideoMetadata.mockResolvedValue({
+      duration: 12,
+      width: 1280,
+      height: 720,
+    })
   })
 
   it('explains the private product and presents the compressor', () => {
@@ -147,5 +153,26 @@ describe('App', () => {
       fileName: 'clip-compressed.mp4',
     })
     expect(await screen.findByText(/ready to download/i)).toBeInTheDocument()
+  })
+
+  it('still offers compression when the browser cannot read video metadata', async () => {
+    mockGetVideoMetadata.mockRejectedValue(
+      new Error('This video cannot be read by your browser.'),
+    )
+    const user = userEvent.setup()
+    render(<App />)
+
+    const input = document.querySelector('input[type="file"]')
+    expect(input).toBeInstanceOf(HTMLInputElement)
+    await user.upload(
+      input as HTMLInputElement,
+      new File(['video'], 'clip.mkv', { type: 'video/x-matroska' }),
+    )
+
+    expect(
+      await screen.findByRole('button', { name: /compress video/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/preview unavailable/i)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

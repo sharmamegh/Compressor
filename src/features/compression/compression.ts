@@ -22,6 +22,21 @@ export interface VideoMetadata {
   height: number
 }
 
+/** Browser could not decode the file; FFmpeg may still compress it. */
+export const UNKNOWN_METADATA: VideoMetadata = {
+  duration: Number.NaN,
+  width: 0,
+  height: 0,
+}
+
+export function hasUsableDuration(metadata: VideoMetadata): boolean {
+  return Number.isFinite(metadata.duration) && metadata.duration > 0
+}
+
+export function hasUsableDimensions(metadata: VideoMetadata): boolean {
+  return metadata.width > 0 && metadata.height > 0
+}
+
 export interface CompressionSettings {
   format: OutputFormat
   quality: QualityPreset
@@ -103,16 +118,17 @@ export function getVideoMetadata(file: File): Promise<VideoMetadata> {
       }
       cleanUp()
 
-      if (
-        !Number.isFinite(metadata.duration) ||
-        metadata.duration <= 0 ||
-        metadata.width <= 0 ||
-        metadata.height <= 0
-      ) {
+      // Chrome plays HEVC as audio-only: loadedmetadata fires with a real
+      // duration and 0×0 frames. FFmpeg can still decode the video stream.
+      if (!hasUsableDuration(metadata)) {
         reject(new Error('The video metadata could not be read.'))
         return
       }
-      resolve(metadata)
+      resolve({
+        duration: metadata.duration,
+        width: Math.max(0, metadata.width),
+        height: Math.max(0, metadata.height),
+      })
     }
     video.onerror = () => {
       window.clearTimeout(timer)
@@ -163,6 +179,15 @@ export function buildFFmpegArgs(
 
   if (dimensions) {
     args.push('-vf', `scale=${dimensions.width}:${dimensions.height}`)
+  } else if (!hasUsableDimensions(job.metadata)) {
+    // HTML metadata is 0×0 for HEVC-in-Chrome / failed previews. Scale with
+    // FFmpeg's own frame size so 720p still downscales instead of encoding 4K.
+    if (resolution === 'source') {
+      args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2')
+    } else {
+      const maxHeight = Number(resolution)
+      args.push('-vf', `scale=-2:trunc(min(ih\\,${maxHeight})/2)*2`)
+    }
   } else if (job.metadata.width % 2 !== 0 || job.metadata.height % 2 !== 0) {
     // yuv420 encoders reject odd sizes; downscale already snaps to even.
     args.push('-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2')
@@ -178,7 +203,7 @@ export function buildFFmpegArgs(
   // libx264/VP8 will otherwise keep 4:4:4 or 10-bit, which browsers cannot play.
   args.push('-pix_fmt', 'yuv420p')
 
-  if (targetSizeMB && targetSizeMB > 0) {
+  if (targetSizeMB && targetSizeMB > 0 && hasUsableDuration(job.metadata)) {
     const totalKbps = (targetSizeMB * 8192) / job.metadata.duration
     const videoKbps = Math.max(100, Math.floor(totalKbps - values.audioKbps))
     args.push(
@@ -236,6 +261,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
   const totalSeconds = Math.round(seconds)
   const minutes = Math.floor(totalSeconds / 60)
   const remainder = totalSeconds % 60

@@ -11,9 +11,12 @@ import {
   DEFAULT_SETTINGS,
   LARGE_FILE_WARNING_SIZE,
   QUALITY_OPTIONS,
+  UNKNOWN_METADATA,
   formatBytes,
   formatDuration,
   getVideoMetadata,
+  hasUsableDimensions,
+  hasUsableDuration,
   validateVideoFile,
   type CompressionSettings,
   type VideoMetadata,
@@ -134,17 +137,13 @@ function App() {
       if (selectionId !== selectionIdRef.current) return
       setMetadata(nextMetadata)
       setStage('ready')
-    } catch (caught) {
+    } catch {
       if (selectionId !== selectionIdRef.current) return
-      setFile(null)
-      setSourceUrl(null)
-      setMetadata(null)
-      setStage('idle')
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : 'This video could not be opened.',
-      )
+      // Chrome cannot decode MKV/AVI/HEVC in a <video> element, but FFmpeg
+      // still can. Keep the file and compress using FFmpeg's own frame size.
+      setMetadata(UNKNOWN_METADATA)
+      setSettings((current) => ({ ...current, targetSizeMB: undefined }))
+      setStage('ready')
     }
   }
 
@@ -164,6 +163,7 @@ function App() {
   const startCompression = async () => {
     if (!file || !metadata || compressingRef.current) return
     if (
+      hasUsableDuration(metadata) &&
       settings.targetSizeMB !== undefined &&
       (settings.targetSizeMB < 1 ||
         settings.targetSizeMB >= file.size / 1024 / 1024)
@@ -355,9 +355,13 @@ function App() {
                     <span className="eyebrow">Your video</span>
                     <strong title={file.name}>{file.name}</strong>
                     <p>
-                      {formatBytes(file.size)} ·{' '}
-                      {formatDuration(metadata.duration)} · {metadata.width} ×{' '}
-                      {metadata.height}
+                      {formatBytes(file.size)}
+                      {hasUsableDuration(metadata)
+                        ? ` · ${formatDuration(metadata.duration)}`
+                        : ''}
+                      {hasUsableDimensions(metadata)
+                        ? ` · ${metadata.width} × ${metadata.height}`
+                        : ''}
                     </p>
                   </div>
                   {stage !== 'compressing' && (
@@ -380,6 +384,17 @@ function App() {
                         <span>
                           Keep this tab open. Large files need substantial
                           memory and may be slower on mobile devices.
+                        </span>
+                      </div>
+                    )}
+
+                    {(!hasUsableDimensions(metadata) ||
+                      !hasUsableDuration(metadata)) && (
+                      <div className="alert alert--warning" role="status">
+                        <strong>Preview unavailable</strong>
+                        <span>
+                          This browser cannot decode the video for preview.
+                          Compression still runs locally.
                         </span>
                       </div>
                     )}
@@ -460,6 +475,7 @@ function App() {
                         <input
                           type="checkbox"
                           checked={settings.targetSizeMB !== undefined}
+                          disabled={!hasUsableDuration(metadata)}
                           onChange={(event) =>
                             setSettings((current) => ({
                               ...current,

@@ -2,10 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   MAX_FILE_SIZE,
+  UNKNOWN_METADATA,
   buildFFmpegArgs,
   formatBytes,
   formatDuration,
   getVideoMetadata,
+  hasUsableDimensions,
+  hasUsableDuration,
   inputExtension,
   makeOutputName,
   validateVideoFile,
@@ -101,6 +104,34 @@ describe('buildFFmpegArgs', () => {
     expect(buildFFmpegArgs(job, 'in.mp4', 'out.mp4')).not.toContain('-vf')
   })
 
+  it('scales with FFmpeg frame size when the browser reports 0×0', () => {
+    const capped = makeJob({ resolution: '720' })
+    capped.metadata = { duration: 12, width: 0, height: 0 }
+
+    const keepSource = makeJob({ resolution: 'source' })
+    keepSource.metadata = { duration: 12, width: 0, height: 0 }
+
+    expect(buildFFmpegArgs(capped, 'in.mkv', 'out.mp4')).toEqual(
+      expect.arrayContaining(['-vf', 'scale=-2:trunc(min(ih\\,720)/2)*2']),
+    )
+    expect(buildFFmpegArgs(keepSource, 'in.mkv', 'out.mp4')).toEqual(
+      expect.arrayContaining(['-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2']),
+    )
+    expect(buildFFmpegArgs(capped, 'in.mkv', 'out.mp4')).not.toContain(
+      'scale=1280:720',
+    )
+  })
+
+  it('does not use target-size bitrate when duration is unknown', () => {
+    const job = makeJob({ targetSizeMB: 10, resolution: 'source' })
+    job.metadata = UNKNOWN_METADATA
+
+    const args = buildFFmpegArgs(job, 'in.mkv', 'out.mp4')
+    expect(args).toContain('-crf')
+    expect(args).not.toContain('-b:v')
+    expect(args).not.toContain('NaNk')
+  })
+
   it('snaps odd source dimensions so yuv420 encoders can run', () => {
     const keepSource = makeJob({ resolution: 'source' })
     keepSource.metadata = { duration: 8, width: 853, height: 480 }
@@ -191,6 +222,9 @@ describe('formatting helpers', () => {
     expect(formatBytes(1536)).toBe('1.5 KB')
     expect(formatBytes(12 * 1024 * 1024)).toBe('12 MB')
     expect(formatDuration(65)).toBe('1:05')
+    expect(formatDuration(Number.NaN)).toBe('0:00')
+    expect(hasUsableDuration(UNKNOWN_METADATA)).toBe(false)
+    expect(hasUsableDimensions(UNKNOWN_METADATA)).toBe(false)
   })
 })
 
@@ -219,5 +253,29 @@ describe('getVideoMetadata', () => {
       height: 720,
     })
     expect(revoke).toHaveBeenCalled()
+  })
+
+  it('keeps duration when the browser reports 0×0 HEVC frames', async () => {
+    const video = {
+      duration: 18.5,
+      videoWidth: 0,
+      videoHeight: 0,
+      preload: '',
+      src: '',
+      onloadedmetadata: null,
+      onerror: null,
+      removeAttribute: vi.fn(),
+      load: vi.fn(),
+    } as unknown as HTMLVideoElement
+    vi.spyOn(document, 'createElement').mockReturnValue(video)
+
+    const pending = getVideoMetadata(makeFile('IMG_1234.MOV'))
+    video.onloadedmetadata?.(new Event('loadedmetadata'))
+
+    await expect(pending).resolves.toEqual({
+      duration: 18.5,
+      width: 0,
+      height: 0,
+    })
   })
 })
